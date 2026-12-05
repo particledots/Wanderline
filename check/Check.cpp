@@ -93,6 +93,9 @@ struct Rig
         proc.setPlayHead (&head);
         proc.setRateAndBufferSizeDetails (sr, 512);
         proc.prepareToPlay (sr, 512);
+        // A new copy of the plugin picks a random Seed; the checks must be the same on every run, so each rig starts on one.
+        auto* s = proc.getValueTreeState().getParameter (WlParams::seed);
+        s->setValueNotifyingHost (s->convertTo0to1 (4271.0f));
     }
     std::vector<Out> run (int n, juce::MidiBuffer midi = {}, bool bypassed = false, bool book = true)
     {
@@ -374,7 +377,9 @@ static void testSeed()
 
 static void testStops()
 {
-    auto sustained = [] (Rig& r) { set (r.proc, WlParams::gate, 100); set (r.proc, WlParams::phraseRest, 0); r.playTo (3.1, 128); CHECK (r.sounding() > 0, "a note is sounding"); };
+    auto sustained = [] (Rig& r) { set (r.proc, WlParams::gate, 100); set (r.proc, WlParams::phraseRest, 0); r.playTo (3.1, 128);
+                                 while (r.sounding() == 0 && r.head.ppq < 8.0) r.run (128);      // not in a rest
+                                 CHECK (r.sounding() > 0, "a note is sounding"); };
     { Rig r; sustained (r); r.stop(); CHECK (r.sounding() == 0 && r.problems == 0, "stop"); }
     { Rig r; sustained (r); r.proc.reset(); r.head.playing = false; r.run (64); CHECK (r.sounding() == 0, "reset"); }
     { Rig r; sustained (r); r.proc.releaseResources(); r.proc.prepareToPlay (48000.0, 512); r.head.playing = false; r.run (64); CHECK (r.sounding() == 0, "released and prepared again"); }
