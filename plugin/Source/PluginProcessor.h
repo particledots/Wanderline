@@ -13,11 +13,12 @@ struct WanderlineDisplay
 {
     std::atomic<uint32_t> seq { 0 };   // odd while being written
     std::atomic<int> running { 0 }, pitch { -1 }, sounding { 0 }, size { 0 }, index { -1 }, reused { 0 };
+    std::atomic<int> held { 0 }, back { 0 }, pickedKey { -1 };
     std::atomic<int> ticks[wl::kMaxPhrase] {};
 
     struct Snapshot
     {
-        int running = 0, pitch = -1, sounding = 0, size = 0, index = -1, reused = 0;
+        int running = 0, pitch = -1, sounding = 0, size = 0, index = -1, reused = 0, held = 0, back = 0, pickedKey = -1;
         int ticks[wl::kMaxPhrase] {};
         bool operator== (const Snapshot&) const;
     };
@@ -26,7 +27,8 @@ struct WanderlineDisplay
 };
 
 class WanderlineAudioProcessor final : public juce::AudioProcessor,
-                                       private juce::AudioProcessorValueTreeState::Listener
+                                       private juce::AudioProcessorValueTreeState::Listener,
+                                       private juce::Timer
 {
 public:
     WanderlineAudioProcessor();
@@ -71,6 +73,7 @@ public:
     void setZoom (int index);
 
     void newSeed();                    // the panel's NEW button: another random Seed
+    void followPlayedRoot();           // Sets Root: moves the Root control to the key played (30 times a second)
 
 private:
     juce::AudioProcessorValueTreeState apvts;
@@ -80,11 +83,23 @@ private:
     std::atomic<int> pendingReseeds { 0 };
     std::atomic<bool> reseedDown { false }, loading { false };
     bool swallowed[16][128] {};        // keys whose note-on the plugin kept: their note-off is kept too
+    bool passed[16][128] {};           // keys the player was given to hear: their note-off passes too
+
+    std::atomic<int> rootAsked { -1 }; // the root a key asked for, until the control has moved
+    std::atomic<bool> rootTouched { false };           // someone else moved the Root control
+    std::atomic<juce::Thread::ThreadID> following { nullptr };   // set while this plugin itself moves it
+
+    // The phrase Hold is keeping: copied here by the audio thread, saved with the project.
+    juce::SpinLock heldLock;
+    wl::Phrase heldPhrase;
+    int heldBack = 0;
+    bool heldLoaded = false;           // a project brought one (or none): to be given to the engine
     WanderlineDisplay display;
 
     void process (juce::MidiBuffer& midi, int numSamples, bool bypassed);
     wl::Block transport (int numSamples);
     void parameterChanged (const juce::String& id, float value) override;
+    void timerCallback() override { followPlayedRoot(); }
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WanderlineAudioProcessor)
 };

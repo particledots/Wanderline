@@ -35,7 +35,16 @@ Params clamped (const Params& in)
     c (p.stability, 0, 100); c (p.lengthMin, 2, 12); c (p.lengthMax, 2, 16); c (p.cadencePull, 0, 100); c (p.phraseRest, 0, 8);
     c (p.motifProb, 0, 100); c (p.motifVariation, 0, 100); c (p.lengthVariety, 0, 100); c (p.velocityBase, 1, 127);
     c (p.velocityVariance, 0, 60); c (p.gate, 10, 100);
+    c (p.notesIn, 0, 3); c (p.motifMemory, 1, kMaxMemory); c (p.accent, 0, 100); c (p.swing, 0, 75);
     return p;
+}
+
+uint32_t keySeed (uint32_t seed, int key)
+{
+    uint32_t h = seed * 0x9E3779B1u ^ (uint32_t) (key + 1) * 0x85EBCA6Bu;
+    h ^= h >> 16; h *= 0x7FEB352Du;
+    h ^= h >> 15; h *= 0x846CA68Bu;
+    return h ^ (h >> 16);
 }
 
 double Random::next()
@@ -87,8 +96,9 @@ void Walker::reseed (const Params& p)
     currentDegree = (int) std::floor (random.next() * range);
     degreeInitialised = true;
     current.size = 0; played = 0; queueEmpty = true;
-    lastMotif.size = 0;
+    remembered = 0;
     reused = false;
+    back = 0;
     mode = Mode::Ready;
     ticksRemaining = 0;
     phraseJustEnded = false;
@@ -155,32 +165,51 @@ void Walker::generateFresh (const Params& p, const Scale& s, Phrase& out)
     out.size = phraseLength;
 }
 
-void Walker::varyMotif (const Params& p, const Scale& s, Phrase& out)
+void Walker::varyMotif (const Params& p, const Scale& s, const Phrase& motif, Phrase& out)
 {
     const int len = s.size, range = len * p.octaveRange;
-    const int offset = (int) jsRound ((double) (currentDegree - lastMotif.note[0].degree) / (double) len) * len;
-    for (int i = 0; i < lastMotif.size; ++i)
+    const int offset = (int) jsRound ((double) (currentDegree - motif.note[0].degree) / (double) len) * len;
+    for (int i = 0; i < motif.size; ++i)
     {
-        int degree = lastMotif.note[i].degree + offset;
-        int ticks = lastMotif.note[i].ticks;
+        int degree = motif.note[i].degree + offset;
+        int ticks = motif.note[i].ticks;
         if (random.next() * 100.0 < p.motifVariation)       degree += pickStep (50);
         if (random.next() * 100.0 < p.motifVariation * 0.5) ticks = pickDuration (p.lengthVariety);
         out.note[i].degree = reflectDegree (degree, range);
         out.note[i].ticks = ticks;
     }
-    out.size = lastMotif.size;
+    out.size = motif.size;
 }
 
 void Walker::trigger (const Params& p, Played& out)
 {
     const Scale& s = kScales[p.scale];
-    if (queueEmpty)
+    if (queueEmpty && p.hold && current.size > 0)    // Hold: the same phrase again (it is not remembered twice)
     {
-        if (current.size > 0) lastMotif = current;
-        const bool useMotif = lastMotif.size > 0 && random.next() * 100.0 < p.motifProb;
+        played = 0;
+        queueEmpty = false;
+    }
+    else if (queueEmpty)
+    {
+        if (current.size > 0)
+        {
+            for (int i = kMaxMemory - 1; i > 0; --i) memory[i] = memory[i - 1];
+            memory[0] = current;
+            remembered = std::min (kMaxMemory, remembered + 1);
+        }
+        const bool useMotif = remembered > 0 && random.next() * 100.0 < p.motifProb;
         Phrase next;
-        if (useMotif) varyMotif (p, s, next);
-        else          generateFresh (p, s, next);
+        back = 0;
+        if (useMotif)
+        {
+            // with a memory of one no number is drawn, so the melody is exactly the script's
+            const int choices = std::min (p.motifMemory, remembered);
+            const int pick = choices > 1 ? (int) std::floor (random.next() * choices) : 0;
+            varyMotif (p, s, memory[pick], next);
+            back = pick + 1;
+        }
+        else
+            generateFresh (p, s, next);
         current = next;
         played = 0;
         queueEmpty = false;
@@ -195,7 +224,9 @@ void Walker::trigger (const Params& p, Played& out)
     out.degree = currentDegree;
     out.pitch = degreeToNote (currentDegree, s, p.root, p.baseOctave);
     const int velocity = (int) jsRound (p.velocityBase + (random.next() * 2.0 - 1.0) * p.velocityVariance);
-    out.velocity = std::max (1, std::min (127, velocity));
+    const bool edge = played == 1 || queueEmpty;     // Accent: the phrase's first note and its landing
+    const int accented = velocity + (edge ? (int) jsRound (p.accent * 0.3) : 0);
+    out.velocity = std::max (1, std::min (127, accented));
     out.ticks = note.ticks;
 
     ticksRemaining = note.ticks;
@@ -210,6 +241,15 @@ void Walker::trigger (const Params& p, Played& out)
         phraseJustEnded = false;
 }
 
+void Walker::adopt (const Phrase& p, int fromBack)
+{
+    current = p;
+    played = 0;
+    queueEmpty = current.size <= 0;
+    back = fromBack;
+    reused = fromBack > 0;
+}
+
 bool Walker::step (const Params& p, Played& out)
 {
     if (mode == Mode::Holding || mode == Mode::Resting)
@@ -219,7 +259,7 @@ bool Walker::step (const Params& p, Played& out)
             if (mode == Mode::Holding && phraseJustEnded)
             {
                 mode = Mode::Resting;
-                ticksRemaining = pendingRestTicks;
+                ticksRemaining = p.hold ? p.phraseRest : pendingRestTicks;     // held: the loop keeps one length
                 phraseJustEnded = false;
                 if (ticksRemaining <= 0) mode = Mode::Ready;
             }

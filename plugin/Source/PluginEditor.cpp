@@ -4,17 +4,17 @@ using namespace WlStyle;
 
 namespace
 {
-    struct KnobPlace { const char* id; int x, y; const char* label; bool later; };
+    struct KnobPlace { const char* id; int x, y; const char* label; };
     const KnobPlace kKnobs[] = {
-        { WlParams::stability,        240, 124, "STABILITY", false }, { WlParams::lengthVariety,  328, 124, "LENGTHS",   false },
-        { WlParams::lengthMin,        448, 110, "SHORTEST",  false }, { WlParams::lengthMax,      572, 110, "LONGEST",   false },
-        { WlParams::cadencePull,      448, 204, "CADENCE",   false }, { WlParams::phraseRest,     572, 204, "REST",      false },
-        { WlParams::motifProb,        692, 110, "REUSE",     false }, { WlParams::motifVariation, 782, 110, "VARIATION", false },
-        { WlParams::motifMemory,      692, 204, "MEMORY",    true },
-        { WlParams::baseOctave,       246, 562, "BASE OCT",  false }, { WlParams::octaveRange,    328, 562, "RANGE",     false },
-        { WlParams::velocityBase,     432, 562, "VELOCITY",  false }, { WlParams::velocityVariance, 519, 562, "VARIANCE", false },
-        { WlParams::gate,             607, 562, "GATE",      false }, { WlParams::accent,         694, 562, "ACCENT",    true },
-        { WlParams::swing,            782, 562, "SWING",     true } };
+        { WlParams::stability,        240, 124, "STABILITY" }, { WlParams::lengthVariety,  328, 124, "LENGTHS" },
+        { WlParams::lengthMin,        448, 110, "SHORTEST" }, { WlParams::lengthMax,      572, 110, "LONGEST" },
+        { WlParams::cadencePull,      448, 204, "CADENCE" }, { WlParams::phraseRest,     572, 204, "REST" },
+        { WlParams::motifProb,        692, 110, "REUSE" }, { WlParams::motifVariation, 782, 110, "VARIATION" },
+        { WlParams::motifMemory,      692, 204, "MEMORY" },
+        { WlParams::baseOctave,       246, 562, "BASE OCT" }, { WlParams::octaveRange,    328, 562, "RANGE" },
+        { WlParams::velocityBase,     432, 562, "VELOCITY" }, { WlParams::velocityVariance, 519, 562, "VARIANCE" },
+        { WlParams::gate,             607, 562, "GATE" }, { WlParams::accent,         694, 562, "ACCENT" },
+        { WlParams::swing,            782, 562, "SWING" } };
 
     struct Frame { float x, y, w, h; const char* title; };
     const Frame kFrames[] = {
@@ -49,6 +49,7 @@ namespace
         say (g, owner, s, x, y, c, size, spacing, j);
         if (auto* log = TextLog::open()) if (log->size() > before) log->back().box.translate ((float) -ox, (float) -oy);
     }
+    constexpr float kLineRoom = 520.0f;                          // left of the two lamps
     const juce::String& dot() { static const juce::String d = juce::String::fromUTF8 ("  \xc2\xb7  "); return d; }
 }
 
@@ -103,9 +104,17 @@ void WlNowPlaying::paint (juce::Graphics& g)
             x += w + 10.0f * k;
         }
     }
-    write (! running ? juce::String ("PRESS PLAY IN LOGIC")
-                     : "NOTE " + juce::String (juce::jmax (0, snap.index) + 1) + " OF " + juce::String (snap.size) + dot() + "LONGER SHAPE = LONGER NOTE",
-           124.0f, 390.0f, muted(), 9.5f, 1.1f);
+    juce::String line ("PRESS PLAY IN LOGIC");
+    if (running)
+    {
+        line = "NOTE " + juce::String (juce::jmax (0, snap.index) + 1) + " OF " + juce::String (snap.size);
+        if (snap.held != 0) line << dot() << "HELD";
+        if (snap.reused != 0 && snap.back > 1) line << dot() << "FROM " << snap.back << " PHRASES BACK";
+        if (snap.pickedKey >= 0) line << dot() << "MELODY OF KEY " << noteName (snap.pickedKey);
+        const juce::String longer = line + dot() + "LONGER SHAPE = LONGER NOTE";
+        if (widthOf (longer, font (9.5f, false, 1.1f)) <= kLineRoom) line = longer;     // where there is room
+    }
+    write (line, 124.0f, 390.0f, muted(), 9.5f, 1.1f);
 
     const bool has = snap.size > 0;
     drawLamp (g, 668.0f, 352.0f, has && ! snap.reused, 3.2f);
@@ -250,26 +259,12 @@ WanderlinePanel::WanderlinePanel (WanderlineAudioProcessor& p)
         auto& v = *values.back();
         v.setBounds (k.x - 40, k.y + 46, 80, 15);
         addAndMakeVisible (v);
-        if (k.later)
-        {
-            knob.setEnabled (false);
-            knob.setAlpha (dimAlpha);
-            v.setAlpha (dimAlpha);
-        }
-        if (juce::String (k.id) == WlParams::motifVariation) { variationKnob = &knob; variationValue = &v; }
     }
 
     hold = std::make_unique<WlLamps> (param (apvts, WlParams::hold), juce::StringArray { "HOLD" }, WlLamps::Kind::Option);
     hold->setBounds (741, 195, 72, 18);
     hold->setComponentID (WlParams::hold);
     addAndMakeVisible (*hold);
-
-    // Milestone 2's controls: shown, dimmed, not yet working
-    for (juce::Component* c : { static_cast<juce::Component*> (&notesMenu), static_cast<juce::Component*> (hold.get()) })
-    {
-        c->setEnabled (false);
-        c->setAlpha (dimAlpha);
-    }
 
     setSize (W, H);
     timerCallback();
@@ -309,14 +304,27 @@ void WanderlinePanel::timerCallback()
     if (now.refresh()) now.repaint();
     strip.refresh (now.snapshot());
     for (auto& v : values) v->refresh();
-    // Motif Variation does nothing while Reuse is 0 %: dimmed
-    const float a = value (apvts, WlParams::motifProb) == 0 ? dimAlpha : 1.0f;
-    if (variationKnob != nullptr && std::abs (variationKnob->getAlpha() - a) > 0.01f) { variationKnob->setAlpha (a); variationValue->setAlpha (a); }
+    for (size_t i = 0; i < knobs.size(); ++i)
+    {
+        const float a = isIdle (knobs[i]->getComponentID()) ? dimAlpha : 1.0f;
+        if (std::abs (knobs[i]->getAlpha() - a) > 0.01f) { knobs[i]->setAlpha (a); values[i]->setAlpha (a); }
+    }
     if (zoomMenu.getSelectedId() != proc.getZoom() + 1)          // a project loaded while the window is open
     {
         zoomMenu.setSelectedId (proc.getZoom() + 1, juce::dontSendNotification);
         if (onZoomChosen) onZoomChosen (proc.getZoom());
     }
+}
+
+// A knob that does nothing at the moment is dimmed (it can still be moved).
+bool WanderlinePanel::isIdle (const juce::String& id) const
+{
+    const bool noReuse = value (apvts, WlParams::motifProb) == 0, held = value (apvts, WlParams::hold) != 0;
+    if (held && (id == WlParams::stability || id == WlParams::lengthVariety || id == WlParams::lengthMin || id == WlParams::lengthMax
+                 || id == WlParams::cadencePull || id == WlParams::motifProb || id == WlParams::motifVariation || id == WlParams::motifMemory))
+        return true;
+    if (noReuse && (id == WlParams::motifVariation || id == WlParams::motifMemory)) return true;
+    return id == WlParams::swing && value (apvts, WlParams::rate) == wl::kTripletEighths;
 }
 
 // ------------------------------------------------------------------------------------------------ fixed artwork
@@ -350,27 +358,25 @@ void WanderlinePanel::paintBackdrop (juce::Graphics& g, const juce::Component& o
     // Knob arcs (7:30 round to 4:30) with a dot at each end, and their labels
     for (const auto& k : kKnobs)
     {
-        const float x = (float) k.x, y = (float) k.y, r = 29.0f, alpha = k.later ? dimAlpha : 1.0f;
+        const float x = (float) k.x, y = (float) k.y, r = 29.0f;
         juce::Path arc;
         arc.addCentredArc (x, y, r, r, 0.0f, juce::degreesToRadians (-135.0f), juce::degreesToRadians (135.0f), true);
-        g.setColour (gold().withAlpha (alpha));
+        g.setColour (gold());
         g.strokePath (arc, juce::PathStrokeType (0.9f));
         const float d = r * 0.70710678f;
         g.fillEllipse (x - d - 1.8f, y + d - 1.8f, 3.6f, 3.6f);
         g.fillEllipse (x + d - 1.8f, y + d - 1.8f, 3.6f, 3.6f);
-        say (g, on, k.label, x, y + 42.0f, text().withAlpha (alpha), 10.5f, 1.2f);
+        say (g, on, k.label, x, y + 42.0f, text(), 10.5f, 1.2f);
     }
 
     // Labels
     const auto left = juce::Justification::centredLeft;
     say (g, on, "SEED", 28.0f, 92.0f, text(), 10.5f, 1.2f, left);
     say (g, on, "ON PLAY", 28.0f, 148.0f, text(), 10.5f, 1.2f, left);
-    say (g, on, "NOTES IN", 28.0f, 237.0f, text().withAlpha (dimAlpha), 10.5f, 1.2f, left);
+    say (g, on, "NOTES IN", 28.0f, 237.0f, text(), 10.5f, 1.2f, left);
     say (g, on, "RATE", 284.0f, 222.0f, text(), 10.5f, 1.2f);
     say (g, on, "ROOT", 66.0f, 536.0f, text(), 10.5f, 1.2f);
     say (g, on, "SCALE", 114.0f, 598.0f, text(), 10.5f, 1.2f);
-    for (const auto& at : { juce::Point<float> (172.0f, 237.0f), juce::Point<float> (812.0f, 271.0f), juce::Point<float> (812.0f, 646.0f) })
-        say (g, on, "MILESTONE 2", at.x, at.y, muted(), 8.5f, 1.0f, juce::Justification::centredRight);
 
     // Flow lines (only connections that are true; none crosses another)
     auto flow = [&] (juce::Point<float> from, juce::Point<float> to)

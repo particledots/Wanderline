@@ -78,6 +78,7 @@ public:
     WlButton& getReseedButton() { return reseed; }
     WlSeedBox& getSeedBox() { return seed; }
     void refresh() { timerCallback(); }
+    bool isIdle (const juce::String& paramId) const;             // a knob that does nothing at the moment (dimmed)
 
 private:
     struct Backdrop : public juce::Component
@@ -101,8 +102,6 @@ private:
     std::vector<std::unique_ptr<WlValue>> values;
     std::unique_ptr<WlLamps> onPlay, hold;
     std::unique_ptr<juce::ParameterAttachment> reseedAttachment;
-    WlValue* variationValue = nullptr;
-    WlKnob* variationKnob = nullptr;
 
     void timerCallback() override;
     void paintBackdrop (juce::Graphics&, const juce::Component&);

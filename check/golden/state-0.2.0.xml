@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<Wanderline zoom="3" pluginVersion="0.2.0" heldPhrase="0;6:1,7:3,10:1,11:1,12:1,13:1,14:1,13:2,11:2,14:4,13:1,11:2,12:2,10:1,10:2">
+  <PARAM id="accent" value="56.0"/>
+  <PARAM id="baseOctave" value="1.0"/>
+  <PARAM id="cadencePull" value="66.0"/>
+  <PARAM id="gate" value="34.0"/>
+  <PARAM id="holdPhrase" value="1.0"/>
+  <PARAM id="lengthVariety" value="94.0"/>
+  <PARAM id="motifMemory" value="7.0"/>
+  <PARAM id="motifProb" value="80.0"/>
+  <PARAM id="motifVariation" value="87.0"/>
+  <PARAM id="notesIn" value="1.0"/>
+  <PARAM id="octaveRange" value="3.0"/>
+  <PARAM id="onPlay" value="1.0"/>
+  <PARAM id="phraseMax" value="16.0"/>
+  <PARAM id="phraseMin" value="10.0"/>
+  <PARAM id="phraseRest" value="1.0"/>
+  <PARAM id="rate" value="2.0"/>
+  <PARAM id="reseed" value="0.0"/>
+  <PARAM id="root" value="10.0"/>
+  <PARAM id="scale" value="17.0"/>
+  <PARAM id="seed" value="123.0"/>
+  <PARAM id="stability" value="45.0"/>
+  <PARAM id="swing" value="12.0"/>
+  <PARAM id="velocityBase" value="102.0"/>
+  <PARAM id="velocityVariance" value="47.0"/>
+</Wanderline>

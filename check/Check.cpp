@@ -12,12 +12,15 @@
 //      per press.
 //   6. Automation of every control, transport stop, jumps, cycle, reset, All Notes Off and bypass: no stray or stuck note.
 //   7. Stuck-note fuzz through the real plugin.
-//   8. The panel: title inside its ornaments at five zoom sizes (also in the drawn pixels); every text fits and none
+//   8. The extras of 0.2.0 through the plugin: Notes In (the Root control follows a key; keys that pass through are never
+//      cut off), Hold saved with the project, and at the defaults the plugin still sends what the frozen 0.1.0 engine does.
+//   9. The panel: title inside its ornaments at five zoom sizes (also in the drawn pixels); every text fits and none
 //      touches another; no controls overlap; the stored artwork is used; the live update is much cheaper than drawing the
 //      whole panel. --snapshot <folder> writes pictures of it.
 
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
+#include "wl010/Engine.h"
 
 #include <algorithm>
 #include <chrono>
@@ -153,7 +156,7 @@ static juce::StringArray dumpLayout (WanderlineAudioProcessor& proc)
     return lines;
 }
 
-static const char* const kVersions[] = { "0.1.0" };      // every version that shipped a golden list and state
+static const char* const kVersions[] = { "0.1.0", "0.2.0" };      // every version that shipped a golden list and state
 
 static int goldenIndex (juce::RangedAudioParameter* p, int i)
 {
@@ -166,7 +169,8 @@ static int goldenIndex (juce::RangedAudioParameter* p, int i)
 
 static void writeGoldenFiles (const juce::File& dir)
 {   // writes the golden files of THIS version only, and never overwrites a version that already shipped
-    WanderlineAudioProcessor proc;
+    Rig rig;
+    auto& proc = rig.proc;
     const juce::String version (JucePlugin_VersionString);
     const auto layout = dir.getChildFile ("layout-" + version + ".txt"), state = dir.getChildFile ("state-" + version + ".xml");
     if (layout.existsAsFile() || state.existsAsFile()) { std::printf ("golden files for %s already exist: not touched\n", version.toRawUTF8()); return; }
@@ -174,10 +178,19 @@ static void writeGoldenFiles (const juce::File& dir)
     auto params = allParams (proc);
     for (int i = 0; i < (int) params.size(); ++i) setIndex (params[(size_t) i], goldenIndex (params[(size_t) i], i));
     proc.setZoom (3);
+    rig.playTo (16.0);                      // Hold is on in these values: the project saves a held phrase too
+    rig.stop();
     juce::MemoryBlock mb;
     proc.getStateInformation (mb);
     state.replaceWithText (juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize())->toString());
     std::printf ("wrote %s and %s\n", layout.getFullPathName().toRawUTF8(), state.getFullPathName().toRawUTF8());
+}
+
+static juce::String savedAttribute (WanderlineAudioProcessor& p, const char* name)
+{
+    juce::MemoryBlock mb;
+    p.getStateInformation (mb);
+    return juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize())->getStringAttribute (name);
 }
 
 static void testControlsAndProjects (const juce::File& dir)
@@ -212,8 +225,12 @@ static void testControlsAndProjects (const juce::File& dir)
         for (int i = 0; i < (int) params.size(); ++i) restored += getIndex (params[(size_t) i]) == goldenIndex (params[(size_t) i], i) ? 1 : 0;
         CHECK (restored == (int) params.size(), "%d of %d controls restored from the %s project", restored, (int) params.size(), version);
         CHECK (rig.proc.getZoom() == 3, "window size restored");
+        const auto held = xml->getStringAttribute ("heldPhrase");
+        CHECK (held.isNotEmpty() == (juce::String (version) != "0.1.0"), "%s: held phrase in the golden project", version);
+        CHECK (savedAttribute (rig.proc, "heldPhrase") == held, "%s: kept when saved again at once", version);
         rig.playTo (64.0);
         CHECK (melody (rig.notes).size() > 20, "the %s project plays", version);
+        if (held.isNotEmpty()) CHECK (savedAttribute (rig.proc, "heldPhrase") == held, "%s: the held phrase is the one playing", version);
         rig.stop();
         CHECK (rig.sounding() == 0 && rig.problems == 0, "and stops cleanly (%d)", rig.problems);
         std::printf ("project saved by %s: %d of %d controls restored\n", version, restored, (int) params.size());
@@ -255,6 +272,13 @@ static void testMidi()
             WlParams::Reader reader (rig.proc.getValueTreeState());
             static constexpr int sizes[6] = { 1, 16, 64, 512, 1024, 4096 };
             const int fixed = run < 6 ? sizes[run] : 0;
+            wl010::Engine old;
+            struct OldLog final : wl010::Sink
+            {
+                long long clock = 0;
+                std::vector<std::array<long long, 3>> v;
+                void note (int offset, double, bool on, int pitch, int velocity) override { v.push_back ({ clock + offset, on ? velocity : 0, pitch }); }
+            } oldLog;
             for (int i = 0; i < 900; ++i)
             {
                 const int n = fixed > 0 ? fixed : 1 + (int) (g() % 2048);
@@ -262,8 +286,16 @@ static void testMidi()
                 b.playing = b.havePosition = true; b.ppq = rig.head.ppq; b.bpm = rig.head.bpm; b.sampleRate = sr; b.numSamples = n;
                 log.clock = rig.clock;
                 engine.process (reader.read(), b, nullptr, 0, log);
+                const auto now = reader.read();
+                wl010::Params q;
+                q.rate = now.rate; q.scale = now.scale; q.seed = now.seed;
+                wl010::Block c;
+                c.playing = c.havePosition = true; c.ppq = b.ppq; c.bpm = b.bpm; c.sampleRate = sr; c.numSamples = n;
+                oldLog.clock = rig.clock;
+                old.process (q, c, nullptr, 0, oldLog);
                 rig.run (n);
             }
+            CHECK (oldLog.v == log.v, "at the defaults the same as 0.1.0 (%d events, then %d)", (int) log.v.size(), (int) oldLog.v.size());
             CHECK (log.v.size() == rig.notes.size(), "plugin %d events, engine %d", (int) rig.notes.size(), (int) log.v.size());
             for (size_t i = 0; i < std::min (log.v.size(), rig.notes.size()); ++i)
             {
@@ -460,7 +492,157 @@ static void fuzz (bool withBypass, unsigned seed)
     std::printf ("stuck-note fuzz through the plugin%s: %lld blocks, nothing left sounding\n", withBypass ? " with bypass" : "", blocks);
 }
 
-// ------------------------------------------------------------------------------------------------ 8: the panel
+// ------------------------------------------------------------------------------------------------ 8: the extras
+
+static juce::MidiBuffer key (bool down, int note, int channel = 1, int at = 0, int velocity = 7)
+{
+    juce::MidiBuffer m;
+    m.addEvent (down ? juce::MidiMessage::noteOn (channel, note, (juce::uint8) velocity) : juce::MidiMessage::noteOff (channel, note, (juce::uint8) 5), at);
+    return m;
+}
+static bool inMajor (int pitch, int root) { const int d = (pitch - root + 120) % 12; return d == 0 || d == 2 || d == 4 || d == 5 || d == 7 || d == 9 || d == 11; }
+
+static void testNotesIn()
+{
+    {   // Sets Root
+        Rig r;
+        set (r.proc, WlParams::notesIn, 1);
+        r.playTo (4.0, 480);
+        auto both = key (true, 66, 1, 0);
+        both.addEvent (juce::MidiMessage::noteOn (1, 62, (juce::uint8) 7), 0);      // two at the same instant: the lowest, D
+        const size_t first = r.notes.size();
+        for (auto& o : r.run (480, both, false, true)) CHECK (! (o.m.isNoteOn() && o.m.getVelocity() == 7), "the key is not heard");
+        r.playTo (8.0, 480);
+        CHECK (getIndex (get (r.proc, WlParams::root)) == 0, "the control waits for the message thread");
+        r.proc.followPlayedRoot();
+        CHECK (getIndex (get (r.proc, WlParams::root)) == 2, "Root follows the key (%d)", getIndex (get (r.proc, WlParams::root)));
+        r.run (480, key (false, 62)); r.run (480, key (false, 66));
+        r.playTo (20.0, 480);
+        int notes = 0;
+        for (size_t i = first + 1; i < r.notes.size(); ++i) if (r.notes[i].m.isNoteOn()) { CHECK (inMajor (r.notes[i].m.getNoteNumber(), 2), "%d in D major", r.notes[i].m.getNoteNumber()); ++notes; }
+        CHECK (notes > 20, "played in D (%d)", notes);
+        // before the control has followed, the next key already counts; a turn of the control wins
+        r.run (480, key (true, 64)); r.playTo (24.0, 480);
+        set (r.proc, WlParams::root, 5);
+        r.run (480); r.proc.followPlayedRoot();
+        CHECK (getIndex (get (r.proc, WlParams::root)) == 5, "the control moved by hand stays");
+        const size_t second = r.notes.size();
+        r.playTo (40.0, 480);
+        for (size_t i = second; i < r.notes.size(); ++i) if (r.notes[i].m.isNoteOn()) CHECK (inMajor (r.notes[i].m.getNoteNumber(), 5), "%d in F major", r.notes[i].m.getNoteNumber());
+        r.stop();
+        CHECK (r.sounding() == 0 && r.problems == 0, "Sets Root: %d problems", r.problems);
+    }
+    {   // Passes Through, and a release treated as its press was
+        auto count = [] (const std::vector<Out>& v, bool down) { int n = 0; for (auto& o : v) if (o.m.getChannel() == 9) n += (down ? o.m.isNoteOn() : o.m.isNoteOff()) ? 1 : 0; return n; };
+        Rig r;
+        set (r.proc, WlParams::notesIn, 2);
+        auto v = r.run (256, key (true, 100, 9, 3), false, false);
+        CHECK (count (v, true) == 1 && v.size() == 1 && v[0].pos == 3 && v[0].m.getVelocity() == 7, "passes while stopped");
+        set (r.proc, WlParams::notesIn, 0);
+        CHECK (count (r.run (256, key (false, 100, 9), false, false), false) == 1, "its release passes after the control moved");
+        CHECK (count (r.run (256, key (true, 101, 9), false, false), true) == 0, "kept");
+        set (r.proc, WlParams::notesIn, 2);
+        CHECK (count (r.run (256, key (false, 101, 9), false, false), false) == 0, "and its release kept");
+    }
+    {   // Key Picks Melody
+        auto after = [] (int note, double at)
+        {
+            Rig r;
+            set (r.proc, WlParams::notesIn, 3);
+            r.playTo (at, 480);
+            const size_t first = r.notes.size();
+            r.run (480, key (true, note)); r.playTo (at + 20.0, 480);
+            CHECK (r.proc.getDisplay().pickedKey.load() == note, "shown");
+            auto m = melody (r.notes, first); m.resize (60);
+            return m;
+        };
+        CHECK (after (60, 4.0) == after (60, 9.0), "the same key, the same melody");
+        CHECK (after (60, 4.0) != after (61, 4.0), "another key, another melody");
+    }
+    // Passes Through, as the instrument hears it: a key held down is never cut off, nor doubled, by the melody
+    std::mt19937 g (31);
+    auto roll = [&] (int n) { return (int) (g() % (unsigned) n); };
+    long long keys = 0;
+    for (int run = 0; run < 60; ++run)
+    {
+        Rig r;
+        set (r.proc, WlParams::notesIn, 2); set (r.proc, WlParams::octaveRange, 1); set (r.proc, WlParams::gate, 100);
+        bool mine[128] {}, theirs[128] {};
+        int clashes = 0;
+        for (int i = 0; i < 500; ++i)
+        {
+            if (roll (40) == 0) r.head.playing = ! r.head.playing;
+            if (roll (60) == 0) r.head.ppq = roll (100) * 0.25;
+            const int n = 2 + roll (1500);
+            juce::MidiBuffer in;
+            bool down[128];
+            std::copy (std::begin (mine), std::end (mine), down);
+            if (roll (6) == 0)
+                for (int j = 1 + roll (3), at = 0; j > 0; --j)
+                {
+                    at = roll (3) == 0 ? at : at + roll (juce::jmax (1, n - at));
+                    const int note = 36 + roll (14);
+                    down[note] = ! down[note];
+                    in.addEvent (down[note] ? juce::MidiMessage::noteOn (1, note, (juce::uint8) 7) : juce::MidiMessage::noteOff (1, note, (juce::uint8) 5), juce::jmin (at, n - 1));
+                }
+            const bool bypassed = roll (25) == 0;
+            for (auto& o : r.run (n, in, bypassed, false))
+            {
+                const int k = o.m.getNoteNumber(), vel = o.m.getVelocity();
+                if (o.m.isNoteOn() && vel == 7)       { clashes += theirs[k] ? 1 : 0; mine[k] = true; ++keys; }
+                else if (o.m.isNoteOff() && vel == 5) { mine[k] = false; }
+                else if (o.m.isNoteOn())              { clashes += mine[k] || theirs[k] ? 1 : 0; theirs[k] = true; }
+                else if (o.m.isNoteOff())             { clashes += mine[k] || ! theirs[k] ? 1 : 0; theirs[k] = false; }
+            }
+            int sounding = 0;
+            for (bool b : theirs) sounding += b ? 1 : 0;
+            CHECK (sounding == r.proc.soundingCount(), "run %d: the book agrees", run);
+        }
+        r.head.playing = false;
+        juce::MidiBuffer up;
+        for (int k = 0; k < 128; ++k) if (mine[k]) up.addEvent (juce::MidiMessage::noteOff (1, k, (juce::uint8) 5), 0);
+        int released = 0;
+        for (auto& o : r.run (64, up, false, false)) if (o.m.isNoteOff() && o.m.getVelocity() == 5) { mine[o.m.getNoteNumber()] = false; ++released; }
+        CHECK (released == up.getNumEvents() && r.proc.soundingCount() == 0, "run %d: all released", run);
+        CHECK (clashes == 0, "run %d: %d times the melody and a held key got in each other's way", run, clashes);
+    }
+    CHECK (keys > 5000, "enough keys (%lld)", keys);
+    std::printf ("passes through: %lld keys, none cut off or doubled by the melody\n", keys);
+}
+
+static void testHeldProject()
+{
+    Rig a;
+    a.playTo (11.3);
+    set (a.proc, WlParams::hold, 1);
+    a.playTo (30.0);
+    a.stop();
+    const auto held = savedAttribute (a.proc, "heldPhrase");
+    CHECK (held.isNotEmpty(), "a held phrase is saved");
+    juce::MemoryBlock mb;
+    a.proc.getStateInformation (mb);
+    Rig b;
+    b.proc.setStateInformation (mb.getData(), (int) mb.getSize());
+    CHECK (savedAttribute (b.proc, "heldPhrase") == held, "saved again before it has run");
+    const auto tune = fromTop (a);
+    CHECK (tune.size() > 40 && fromTop (a) == tune, "held: the same on every Play");
+    CHECK (fromTop (b) == tune, "a reopened project plays the held phrase");
+    b.proc.setStateInformation (mb.getData(), (int) mb.getSize());
+    CHECK (fromTop (b) == tune, "and again after loading into a running copy");
+    set (b.proc, WlParams::hold, 0); b.run (64);
+    CHECK (savedAttribute (b.proc, "heldPhrase").isEmpty(), "Hold off: nothing kept");
+    Rig plain;
+    set (b.proc, WlParams::hold, 1); b.proc.setStateInformation (mb.getData(), (int) mb.getSize());
+    juce::MemoryBlock none;
+    set (plain.proc, WlParams::hold, 1);
+    plain.proc.getStateInformation (none);
+    b.proc.setStateInformation (none.getData(), (int) none.getSize());
+    CHECK (fromTop (b) == fromTop (plain), "a project without one holds the Seed's first phrase");
+    CHECK (a.problems + b.problems == 0, "hold: note problems");
+    std::printf ("held phrase: saved with the project and brought back\n");
+}
+
+// ------------------------------------------------------------------------------------------------ 9: the panel
 
 static std::vector<TextLog::Entry> textsOf (WanderlineAudioProcessorEditor& ed)
 {
@@ -578,6 +760,30 @@ static void testPanel()
     set (r.proc, WlParams::lengthMin, 12); set (r.proc, WlParams::lengthMax, 16); set (r.proc, WlParams::lengthVariety, 100);
     r.proc.newSeed(); r.playTo (r.head.ppq + 8.0);
     checkTexts (*ed, "long phrases", seen);
+    // the information line at its longest, and what is dimmed
+    for (auto* p : allParams (r.proc)) p->setValueNotifyingHost (p->getDefaultValue());
+    set (r.proc, WlParams::motifProb, 70); set (r.proc, WlParams::motifMemory, 8); set (r.proc, WlParams::lengthMin, 12); set (r.proc, WlParams::lengthMax, 16);
+    set (r.proc, WlParams::notesIn, 3); set (r.proc, WlParams::rate, 5);
+    r.head.playing = true; r.run (64, key (true, 1));           // C#-2, the longest key name
+    for (int i = 0; i < 20000 && r.proc.getDisplay().back.load() < 2; ++i) r.run (512);
+    set (r.proc, WlParams::hold, 1); r.playTo (r.head.ppq + 6.0);
+    checkTexts (*ed, "held, from further back, picked by a key", seen);
+    int lines = 0;
+    for (const auto& t : textsOf (*ed))
+        if (t.text.startsWith ("NOTE ") && t.text.contains (" OF "))
+        {
+            ++lines;
+            CHECK (t.text.contains ("HELD") && t.text.contains ("PHRASES BACK") && t.text.contains ("KEY C#-2"), "the line says so: %s", t.text.toRawUTF8());
+            CHECK (t.box.getRight() < 655.0f, "clear of the lamps: ends at %.0f", t.box.getRight());
+        }
+    CHECK (lines == 1, "one information line (%d)", lines);
+    auto idle = [&] { juce::StringArray a; for (auto* c : panel.controls()) if (c->getAlpha() < 0.9f) a.add (c->getComponentID()); a.sort (false); return a.joinIntoString (" "); };
+    CHECK (idle() == "cadencePull lengthVariety motifMemory motifProb motifVariation phraseMax phraseMin stability", "held: dimmed %s", idle().toRawUTF8());
+    set (r.proc, WlParams::hold, 0); panel.refresh();
+    CHECK (idle().isEmpty(), "nothing dimmed: %s", idle().toRawUTF8());
+    set (r.proc, WlParams::motifProb, 0); set (r.proc, WlParams::rate, 2); panel.refresh();
+    CHECK (idle() == "motifMemory motifVariation swing", "no reuse, 1/8T: dimmed %s", idle().toRawUTF8());
+    for (auto* c : panel.controls()) CHECK (c->isEnabled(), "%s works", c->getComponentID().toRawUTF8());
     std::printf ("panel texts: %d drawn and checked for room and overlap\n", seen);
 
     // the panel's buttons and Seed box
@@ -652,6 +858,10 @@ static void snapshots (const juce::File& dir)
     shoot ("panel-3-chromatic-3-octaves.png", [&] (Rig& r) { set (r.proc, WlParams::scale, 27); set (r.proc, WlParams::octaveRange, 3); set (r.proc, WlParams::root, 1);
                                                              set (r.proc, WlParams::lengthMin, 12); set (r.proc, WlParams::lengthMax, 16); set (r.proc, WlParams::lengthVariety, 100); playing (r); });
     shoot ("panel-4-reuse-off.png", [&] (Rig& r) { set (r.proc, WlParams::scale, 12); set (r.proc, WlParams::motifProb, 0); playing (r); });
+    shoot ("panel-7-extras.png", [&] (Rig& r) { set (r.proc, WlParams::notesIn, 3); set (r.proc, WlParams::motifMemory, 8); set (r.proc, WlParams::motifProb, 80);
+                                                 set (r.proc, WlParams::accent, 40); set (r.proc, WlParams::swing, 33); r.head.playing = true; r.run (64, key (true, 60));
+                                                 for (int i = 0; i < 4000 && r.proc.getDisplay().back.load() < 3; ++i) r.run (128);
+                                                 set (r.proc, WlParams::hold, 1); r.playTo (r.head.ppq + 1.3, 128); });
     shoot ("panel-5-zoom-75.png", playing, 0);
     shoot ("panel-6-zoom-200.png", playing, 5);
 }
@@ -669,6 +879,8 @@ int main (int argc, char** argv)
     testMidi();
     testSeed();
     testStops();
+    testNotesIn();
+    testHeldProject();
     testAutomation();
     fuzz (false, 777);
     fuzz (true, 4242);

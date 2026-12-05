@@ -24,7 +24,7 @@ jobs:
         run: |
           set -o pipefail
           ./build/engine/wanderline_engine_test | tee engine.log
-          grep -E "engine tests:|stuck-note fuzz" engine.log | while read -r l; do echo "::notice title=Engine::$l"; done
+          grep -E "engine tests:|stuck-note fuzz|frozen" engine.log | while read -r l; do echo "::notice title=Engine::$l"; done
       - name: Script against plugin engine (every note, time, length, velocity)
         run: |
           set -o pipefail
@@ -47,7 +47,7 @@ jobs:
           set -o pipefail
           C=build/check/WanderlineCheck_artefacts/Release/WanderlineCheck
           $C | tee check.log || { grep FAIL check.log | head -20 | while read -r l; do echo "::error title=Plugin check::$l"; done; exit 1; }
-          grep -E "plugin checks:|control list|project saved|plugin = engine|stuck-note|title|panel texts|drawing at" check.log | while read -r l; do echo "::notice title=Plugin check::$l"; done
+          grep -E "plugin checks:|control list|project saved|plugin = engine|stuck-note|passes through|held phrase|title|panel texts|drawing at" check.log | while read -r l; do echo "::notice title=Plugin check::$l"; done
       - name: Panel pictures
         if: always()
         run: build/check/WanderlineCheck_artefacts/Release/WanderlineCheck --snapshot panel-pictures

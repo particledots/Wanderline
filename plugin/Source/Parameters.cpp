@@ -55,7 +55,7 @@ Layout createLayout()
     addInt    (l, gate,             "Gate %", 10, 100, d.gate, "%");
     addInt    (l, seed,             "Seed", 1, kMaxSeed, 1);
     addChoice (l, onPlay,           "On Play", { "From Seed", "Carry On" }, 0);
-    // Milestone 2 (their defaults mean "as the script", so sounds made with 0.1.0 will not change)
+    // Working from 0.2.0 (their defaults mean "as the script", so sounds made with 0.1.0 do not change)
     addChoice (l, notesIn,          "Notes In", { "Reseeds Walk", "Sets Root", "Passes Through", "Key Picks Melody" }, 0);
     addBool   (l, hold,             "Hold Phrase");
     addInt    (l, motifMemory,      "Motif Memory", 1, 8, 1, " phrase", " phrases");
@@ -66,9 +66,10 @@ Layout createLayout()
 
 Reader::Reader (juce::AudioProcessorValueTreeState& s)
 {
-    const char* ids[19] = { reseed, root, scale, baseOctave, octaveRange, rate, stability, lengthMin, lengthMax, cadencePull,
-                            phraseRest, motifProb, motifVariation, lengthVariety, velocityBase, velocityVariance, gate, seed, onPlay };
-    for (int i = 0; i < 19; ++i) { v[i] = s.getRawParameterValue (ids[i]); jassert (v[i] != nullptr); }
+    const char* ids[kNumControls] = { reseed, root, scale, baseOctave, octaveRange, rate, stability, lengthMin, lengthMax, cadencePull,
+                                      phraseRest, motifProb, motifVariation, lengthVariety, velocityBase, velocityVariance, gate, seed, onPlay,
+                                      notesIn, hold, motifMemory, accent, swing };
+    for (int i = 0; i < kNumControls; ++i) { v[i] = s.getRawParameterValue (ids[i]); jassert (v[i] != nullptr); }
 }
 
 wl::Params Reader::read() const
@@ -80,6 +81,7 @@ wl::Params Reader::read() const
     p.motifVariation = n (12); p.lengthVariety = n (13); p.velocityBase = n (14); p.velocityVariance = n (15); p.gate = n (16);
     p.seed = (uint32_t) n (17);
     p.fromSeed = n (18) == 0;
+    p.notesIn = n (19); p.hold = n (20) != 0; p.motifMemory = n (21); p.accent = n (22); p.swing = n (23);
     return p;
 }
 }

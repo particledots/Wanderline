@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0 — milestone 2 (built 2026-12-05; Logic test to come)
+
+- Notes In: Reseeds Walk (as before), Sets Root, Passes Through, Key Picks Melody.
+- Hold: repeats the current phrase; it survives Stop and Play and is saved with the project.
+- Motif Memory (1 to 8 phrases), Accent and Swing (not at 1/8T).
+- The panel: the five controls work; the line under the phrase says Held, From N phrases back and Melody of key; knobs that do
+  nothing at the moment are dimmed.
+- Defaults play exactly as 0.1.0, checked against a frozen copy of its engine. No control renamed, reordered or re-ranged.
+- A key arriving at the very moment of bypass is now passed on after the melody's notes have ended, not before.
+- README: the list of Rate choices in the control table was wrong (it showed 1/16D and left out 1/32); the plugin was right.
+
 ## 0.1.0 — milestone 1 (built and tested in Logic 2026-12-05)
 
 - Logic test result (Bryn, M4 Mac mini with Logic 11.2.2 and Intel Mac with Logic 10.7.8): all seven test steps worked, the

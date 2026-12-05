@@ -28,6 +28,7 @@ target_compile_definitions(WanderlineCheck PRIVATE
 target_link_libraries(WanderlineCheck
     PRIVATE
         wanderline_engine
+        wanderline_frozen010
         WanderlineFonts
         juce::juce_audio_processors
         juce::juce_gui_basics

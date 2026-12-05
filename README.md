@@ -4,7 +4,8 @@ An AU MIDI effect for Logic Pro (plus a VST3): a self-playing melody that random
 at phrase ends and brings back its own motifs. It is Bryn's Logic Scripter script **Markov Melodic Generator v2** made into a
 plugin, by particledots.
 
-Status: **milestone 1 of 2 is finished: version 0.1.0, tested in Logic on 2026-12-05 on both Macs.**
+Status: **version 0.2.0 (milestone 2 of 2, the five extras) is built and waiting for its Logic test.** Milestone 1 (0.1.0)
+was tested in Logic on 2026-12-05 on both Macs.
 
 0.1.0 test result (Bryn, M4 Mac mini with macOS Tahoe and Logic 11.2.2, and Intel Mac with macOS 12.7.8 and Logic 10.7.8;
 "worked the same on both from what i could tell"): all seven test steps worked: loads and the panel looks right; notes start
@@ -23,18 +24,19 @@ C3 = middle C) over two octaves, 1/16 steps.
 - **Start.** **Seed** (1 to 9999) is the melody's number; it is saved with the project. Drag it, double-click to type, or press
   **New** for a random one. **On Play: From Seed** (default) starts the Seed's melody every time you press Play; **Carry On**
   lets it wander on from where it stopped. **Reseed Walk** forgets the current phrase and motif and jumps to a new note;
-  playing any note into Wanderline does the same (the note itself is not passed on).
-- **Walk.** **Stability** (higher: smaller steps), **Lengths** (the script's Note Length Variety), **Rate** (1/4 to 1/16T).
+  with Notes In on Reseeds Walk, playing any note into Wanderline does the same.
+- **Walk.** **Stability** (higher: smaller steps), **Lengths** (the script's Note Length Variety), **Rate** (1/4 to 1/32).
 - **Phrase.** **Shortest** and **Longest** phrase in notes, **Cadence** (pull to the tonic at the end), **Rest** between phrases.
-- **Motif.** **Reuse** (how often the last phrase comes back) and **Variation** (how much it changes; dimmed while Reuse is 0).
+- **Motif.** **Reuse** (how often the last phrase comes back) and **Variation** (how much it changes; dimmed while Reuse is 0), **Memory** (how many
+  of the last phrases can come back, 1 to 8), **Hold** (repeats the current phrase).
 - **Key.** **Root**, the script's 28 **scales**, **Base Octave**, **Range**.
-- **Touch.** **Velocity**, **Variance**, **Gate**.
+- **Touch.** **Velocity**, **Variance**, **Gate**, **Accent** (louder phrase starts and landings), **Swing**.
+- **Notes In** (under Start) decides what a key played into Wanderline does.
 - **Now Playing** shows the note, the phrase as shapes (longer shape = longer note; gold played, blue now), whether the phrase is
   new or a reused motif, and every note of the scale with the sounding one lit. Tonics have a heavier outline.
 - **Zoom** (top right, 75 to 200 %) is saved with the project.
 
-Logic's own list of controls (automation) uses the script's names. Controls marked **Milestone 2** are dimmed: they are already
-saved with the project but do nothing yet.
+Logic's own list of controls (automation) uses the script's names.
 
 ## How it behaves
 
@@ -45,8 +47,40 @@ saved with the project but do nothing yet.
   stopped has no lasting effect in From Seed mode, because Play starts from the Seed.
 - **Changing Seed while playing** starts that Seed's melody at the next step.
 - **New copies** of the plugin each pick their own Seed.
-- **MIDI:** notes played in reseed the walk and are kept. Controllers, pitch bend, pressure, program changes pass through.
-  Wanderline's notes go out on channel 1.
+- **MIDI:** what notes played in do is set by Notes In (below). Controllers, pitch bend, pressure, program changes pass
+  through. Wanderline's notes go out on channel 1.
+
+## The extras of 0.2.0
+
+At their defaults they change nothing. A change never cuts or stretches a note already sounding.
+
+### Notes In
+
+A key acts from the next step. A release is treated as its press was, even if Notes In has been changed since.
+
+| Setting | What a key does |
+|---|---|
+| **Reseeds Walk** (default) | The melody jumps, as in the script. The key is not heard. |
+| **Sets Root** | Its note name becomes the Root (the octave is ignored) and the Root control moves to match. Last key wins; of keys at exactly the same instant, the lowest. Moving the Root control (or automation on it) takes the key back. |
+| **Passes Through** | The key is heard; the melody is not changed. The key owns its pitch: a melody note of that pitch ends as you press, and the melody leaves the pitch out while you hold it. Stop does not end keys you hold. |
+| **Key Picks Melody** | Starts, from its beginning, the melody that belongs to this key and the Seed. The key is not heard. With From Seed, Play goes back to the Seed's own melody until a key arrives. |
+
+### Hold
+
+- Repeats the phrase now playing (or just finished, during a rest); switched on from the start, the first phrase.
+- Notes and lengths repeat with exactly the Rest setting between rounds. Velocity Variance still varies the loudness. Root,
+  Scale, Base Octave, Range, Rate, Gate, Accent and Swing still apply.
+- The held phrase survives Stop and Play and is saved with the project. Switching Hold off lets it go: the round in progress
+  finishes and the walk goes on. Switching Hold on just after Stop also catches the last phrase heard.
+- Reseed Walk, a new Seed, or a key in Reseeds Walk or Key Picks Melody replaces it with the next new phrase.
+
+### Motif Memory, Accent, Swing
+
+- **Memory:** a phrase brought back is chosen from the last 1 to 8, with equal chances. Hold's repeats do not fill the memory.
+- **Accent:** the first and last note of each phrase get up to 30 velocity steps louder (never above 127).
+- **Swing:** every second step, counted from the start of the song, is late by that percentage of a step (33 % is a triplet
+  shuffle). Notes are measured between the swung steps, so at Gate 100 % they meet end to end. No swing at 1/8T (the knob is
+  dimmed). In odd time signatures some bars start on a delayed step. A delayed step waiting when Swing is turned down plays at once.
 
 ### No stuck notes
 
@@ -81,7 +115,7 @@ Ids, order, ranges and menus never change; anything new is added at the end.
 | 3 | Scale | Scale | 28 scales | Major (Ionian) | 0.1.0 |
 | 4 | Base Octave | Base Oct | 1 to 6 | 3 | 0.1.0 |
 | 5 | Octave Range | Range | 1 to 3 | 2 | 0.1.0 |
-| 6 | Rate | Rate | 1/4, 1/8, 1/8T, 1/16, 1/16D, 1/16T | 1/16 | 0.1.0 |
+| 6 | Rate | Rate | 1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32 | 1/16 | 0.1.0 |
 | 7 | Stability | Stability | 0 to 100 | 60 | 0.1.0 |
 | 8 | Phrase Length Min | Shortest | 2 to 12 | 4 | 0.1.0 |
 | 9 | Phrase Length Max | Longest | 2 to 16 | 8 | 0.1.0 |
@@ -95,17 +129,11 @@ Ids, order, ranges and menus never change; anything new is added at the end.
 | 17 | Gate % | Gate | 10 to 100 % | 80 | 0.1.0 |
 | 18 | Seed | Seed | 1 to 9999 | random for each new copy | 0.1.0 |
 | 19 | On Play | On Play | From Seed, Carry On | From Seed | 0.1.0 |
-| 20 | Notes In | Notes In | Reseeds Walk, Sets Root, Passes Through, Key Picks Melody | Reseeds Walk | milestone 2 |
-| 21 | Hold Phrase | Hold | on / off | off | milestone 2 |
-| 22 | Motif Memory | Memory | 1 to 8 phrases | 1 | milestone 2 |
-| 23 | Accent | Accent | 0 to 100 | 0 | milestone 2 |
-| 24 | Swing | Swing | 0 to 75 % | 0 | milestone 2 |
-
-## Milestone 2 (next)
-
-Notes In (reseed, set the root, pass through, or the same key always gives the same melody), Hold (repeat the current phrase until
-switched off), Motif Memory (choose among the last 1 to 8 phrases), Accent (louder phrase starts and landings) and Swing. Their
-defaults behave as 0.1.0 does, and the build will compare milestone 2 against a frozen copy of the 0.1.0 engine.
+| 20 | Notes In | Notes In | Reseeds Walk, Sets Root, Passes Through, Key Picks Melody | Reseeds Walk | 0.2.0 |
+| 21 | Hold Phrase | Hold | on / off | off | 0.2.0 |
+| 22 | Motif Memory | Memory | 1 to 8 phrases | 1 | 0.2.0 |
+| 23 | Accent | Accent | 0 to 100 | 0 | 0.2.0 |
+| 24 | Swing | Swing | 0 to 75 % | 0 | 0.2.0 |
 
 ## Later (not planned; only built if asked)
 
@@ -121,6 +149,11 @@ a second only what has changed is redrawn, and nothing while the window is close
 
 ## Checks run on every push (a failure turns the build red)
 
+- **Unchanged from 0.1.0**: with the extras at their defaults the engine (and the plugin) sends exactly what a frozen copy of
+  the 0.1.0 engine does (`engine/frozen010/`), over 1,200 runs with controls, transport, cycles, resets and bypass moving.
+- **The extras**: Hold (loop, Stop and Play, saving), Memory, Accent, Swing (positions, no step lost or doubled while it
+  moves, the cycle), Notes In (including that a key passed through and a melody note never share a pitch), and a second
+  stuck-note fuzz of 400,000 blocks.
 - **Engine tests**: the grid at every Rate, the first step at Play and at each cycle pass, a cycled run giving exactly the notes of
   a straight run at several block sizes, From Seed / Carry On, resets, the fold of fix 3, and a stuck-note fuzz of 600,000 blocks.
 - **Script against engine** (`tools/parity/`): the script runs in a simulated Scripter with the same random numbers; every note,
@@ -138,7 +171,7 @@ a second only what has changed is redrawn, and nothing while the window is close
 
 | Folder | What it is | From |
 |---|---|---|
-| `engine/` | The melody, the transport grid and the note keeper. Plain C++. | New: a line-by-line port of the script. Jump and cycle handling follows Fractal-Garden's approach. |
+| `engine/` | The melody, the transport grid, the extras and the note keeper. Plain C++. `frozen010/`: the 0.1.0 engine, for tests. | New: a line-by-line port of the script. Jump and cycle handling follows Fractal-Garden's approach. |
 | `plugin/` | What Logic sees, the controls and the panel. | Set up as in Continuo; the look from Anamnesis; panel new. |
 | `check/` | `WanderlineCheck`. | Continuo's pattern, new tests. |
 | `tools/parity/` | Script against engine. | New. |

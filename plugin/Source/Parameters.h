@@ -1,8 +1,8 @@
 // Every control of Wanderline, as Logic sees it.
 //
 // IMPORTANT: these ids, their order, ranges and menu lists were fixed in the first build (0.1.0) and must never change.
-// Saved projects and automation refer to them. The first 17 are the script's, in its order and with its names. Controls
-// for milestone 2 are already here (stored, and shown dimmed on the panel).
+// Saved projects and automation refer to them. The first 17 are the script's, in its order and with its names. The last
+// five came to life in 0.2.0; their defaults change nothing.
 // If something must be added one day, add it at the END with ParameterID version 2.
 
 #pragma once
@@ -33,7 +33,7 @@ namespace WlParams
     // the plugin's own
     inline constexpr const char* seed             = "seed";
     inline constexpr const char* onPlay           = "onPlay";          // From Seed / Carry On
-    // milestone 2
+    // working from 0.2.0
     inline constexpr const char* notesIn          = "notesIn";
     inline constexpr const char* hold             = "holdPhrase";
     inline constexpr const char* motifMemory      = "motifMemory";
@@ -45,13 +45,13 @@ namespace WlParams
 
     juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
-    // The current values, for the engine. (Milestone 2's controls are stored but do nothing yet.)
+    // The current values, for the engine.
     class Reader
     {
     public:
         explicit Reader (juce::AudioProcessorValueTreeState&);
         wl::Params read() const;
     private:
-        std::atomic<float>* v[19] {};
+        std::atomic<float>* v[kNumControls] {};
     };
 }

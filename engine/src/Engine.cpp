@@ -41,6 +41,7 @@ void Engine::play (const Played& n, double beat, double endBeat, const Timing& t
 {
     const double at = std::max (beat, t.ppq0);
     const int offset = offsetOf (t, at);
+    if (keys[n.pitch] != 0) { lastPitch = n.pitch; return; }          // the player holds this pitch: left out
     if (kept[n.pitch]) sink.note (offset, at, false, n.pitch, 0);     // never two on at once
     sink.note (offset, at, true, n.pitch, n.velocity);
     kept[n.pitch] = true;
@@ -48,15 +49,77 @@ void Engine::play (const Played& n, double beat, double endBeat, const Timing& t
     lastPitch = n.pitch;
 }
 
-void Engine::apply (const Command& c, const Params& p, const Timing& t, Sink& sink)
+void Engine::apply (const Command& c, Params& p, const Timing& t, Sink& sink)
 {
-    if (c.type == Command::Type::Reseed)
-        walker.reseed (p);
-    else
+    const int offset = std::max (0, std::min (t.last, c.offset));
+    const int key = c.value & 127;
+    switch (c.type)
     {
-        const int offset = std::max (0, std::min (t.last, c.offset));
-        endAll (offset, t.ppq0 + offset * t.quartersPerSample, sink);
+        case Command::Type::Reseed:
+            walker.reseed (p);
+            pickedKey = -1;
+            break;
+        case Command::Type::Root:
+            playedRoot = rootRequest = key % 12;
+            p.root = playedRoot;
+            break;
+        case Command::Type::PickKey:
+            walker.restart (keySeed (p.seed, key));
+            pickedKey = key;
+            break;
+        case Command::Type::KeyDown:
+            if (kept[key])
+            {
+                sink.note (offset, t.ppq0 + offset * t.quartersPerSample, false, key, 0);
+                kept[key] = false;
+            }
+            keys[key] = (uint16_t) (keys[key] | (1u << (c.channel & 15)));
+            sink.through (offset, c.ref);
+            break;
+        case Command::Type::KeyUp:
+            trackKey (c.channel, key, false);
+            sink.through (offset, c.ref);
+            break;
+        case Command::Type::AllOff:
+            endAll (offset, t.ppq0 + offset * t.quartersPerSample, sink);
+            forgetKeys();
+            break;
     }
+}
+
+void Engine::trackKey (int channel, int key, bool down)
+{
+    const unsigned bit = 1u << (channel & 15);
+    auto& k = keys[key & 127];
+    k = (uint16_t) (down ? (k | bit) : (k & ~bit));
+}
+
+void Engine::forgetKeys()
+{
+    for (auto& k : keys) k = 0;
+}
+
+int Engine::takeRootRequest()
+{
+    const int r = rootRequest;
+    rootRequest = -1;
+    return r;
+}
+
+bool Engine::heldPhrase (Phrase& out, int& fromBack) const
+{
+    if (restorePending) { out = restored; fromBack = restoredBack; return out.size > 0; }
+    if (! holding) return false;
+    out = walker.phrase();
+    fromBack = walker.phraseBack();
+    return true;
+}
+
+void Engine::restoreHeld (const Phrase& p, int fromBack)
+{
+    restored = p;
+    restoredBack = fromBack;
+    restorePending = true;
 }
 
 void Engine::reset()
@@ -68,7 +131,9 @@ void Engine::reset()
 void Engine::bypass (const Block& block, Sink& sink)
 {
     endAll (0, block.ppq, sink);
+    if (allOffPending) forgetKeys();
     allOffPending = false;
+    waitingRate = -1;
     if (! block.playing) wasRunning = false;
     expectedPpq = -1.0e12;                              // coming back: find the grid again (the melody is not restarted)
     loopOvershoot = -1.0;
@@ -76,7 +141,14 @@ void Engine::bypass (const Block& block, Sink& sink)
 
 void Engine::process (const Params& in, const Block& block, const Command* commands, int numCommands, Sink& sink)
 {
-    const Params p = clamped (in);
+    Params p = clamped (in);
+    if (playedRoot >= 0) p.root = playedRoot;
+    run (p, block, commands, numCommands, sink);
+    holding = p.hold && walker.phrase().size > 0;
+}
+
+void Engine::run (Params& p, const Block& block, const Command* commands, int numCommands, Sink& sink)
+{
     const bool running = block.playing && block.havePosition && block.sampleRate > 0.0;
     const double bpm = block.bpm > 0.0 ? block.bpm : 120.0;
     const Timing t { block.ppq, running ? bpm / 60.0 / block.sampleRate : 0.0, std::max (0, block.numSamples - 1) };
@@ -84,6 +156,7 @@ void Engine::process (const Params& in, const Block& block, const Command* comma
     if (allOffPending)
     {
         endAll (0, block.ppq, sink);
+        forgetKeys();
         allOffPending = false;
     }
     if (! seeded || p.seed != appliedSeed)
@@ -92,6 +165,14 @@ void Engine::process (const Params& in, const Block& block, const Command* comma
         seeded = true;
         appliedSeed = p.seed;
         lastPitch = -1;
+        pickedKey = -1;
+        holding = false;
+    }
+    if (restorePending)
+    {
+        restorePending = false;
+        holding = p.hold && restored.size > 0;
+        if (holding) walker.adopt (restored, restoredBack);
     }
 
     if (! running)
@@ -99,6 +180,7 @@ void Engine::process (const Params& in, const Block& block, const Command* comma
         if (wasRunning) endAll (0, block.ppq, sink);
         wasRunning = false;
         loopOvershoot = -1.0;
+        waitingRate = -1;
         for (int i = 0; i < numCommands; ++i) apply (commands[i], p, t, sink);
         return;
     }
@@ -119,22 +201,41 @@ void Engine::process (const Params& in, const Block& block, const Command* comma
 
     if (starting)
     {
-        if (p.fromSeed) walker.restart (p.seed);
+        if (p.fromSeed)
+        {
+            const bool keep = p.hold && holding;
+            const Phrase phrase = walker.phrase();
+            const int fromBack = walker.phraseBack();
+            walker.restart (p.seed);
+            pickedKey = -1;
+            if (keep) walker.adopt (phrase, fromBack);
+        }
         lastPitch = -1;
     }
     if (starting || jumped) endAll (0, ppq0, sink);
 
     const double stepLength = kRateBeats[p.rate];
+    const double swing = p.rate == kTripletEighths ? 0.0 : p.swing / 100.0;
+    // where a step sounds: every second one, counted from the start of the song, is late by the Swing
+    auto position = [&] (long long step) { return (double) step * stepLength + ((step & 1) != 0 ? swing * stepLength : 0.0); };
     long long k;
+    bool overdue = false;                               // the first step was waiting and its time has since passed
     if (starting || jumped)
     {
         const double from = wrapped ? block.loopStart : ppq0;
         k = (long long) std::ceil ((from - kStartTolerance) / stepLength);
+        if (swing > 0.0 && ((k - 1) & 1) != 0 && position (k - 1) >= from - kStartTolerance) --k;
         lastBoundary = (double) (k - 1) * stepLength;
+    }
+    else if (waitingRate == p.rate)
+    {
+        k = waiting;
+        overdue = position (k) < ppq0 - 1e-7;
     }
     else
         k = std::max ((long long) std::ceil ((ppq0 - kJumpTolerance) / stepLength),
                       (long long) std::floor ((lastBoundary + 1e-7) / stepLength) + 1);
+    waitingRate = -1;
     wasRunning = true;
 
     // A block that runs over the cycle end: nothing at or after the end is played from here.
@@ -149,21 +250,32 @@ void Engine::process (const Params& in, const Block& block, const Command* comma
         for (; next < numCommands; ++next)
         {
             const double at = ppq0 + commands[next].offset * t.quartersPerSample;
-            const double slack = commands[next].type == Command::Type::Reseed ? reseedSlack : 0.0;
+            const auto type = commands[next].type;
+            const bool melodic = type == Command::Type::Reseed || type == Command::Type::Root || type == Command::Type::PickKey;
+            const double slack = melodic ? reseedSlack : 0.0;
             if (at > upTo + slack + 1e-9) return;
             flush (std::min (at, upTo), true, t, sink);
             apply (commands[next], p, t, sink);
         }
     };
-    for (; (double) k * stepLength < limit - 1e-7; ++k)
+    for (; position (k) < limit - 1e-7; ++k)
     {
-        const double beat = (double) k * stepLength;
+        const double beat = overdue ? ppq0 : position (k);
+        overdue = false;
         commandsUpTo (beat, kReseedTolerance);
         flush (beat, false, t, sink);                                   // notes that end before this step
         Played n;
         if (walker.step (p, n))
-            play (n, beat, beat + n.ticks * stepLength * (p.gate / 100.0), t, sink);
-        lastBoundary = beat;
+        {
+            const double length = swing > 0.0 ? position (k + n.ticks) - position (k) : n.ticks * stepLength;
+            play (n, beat, beat + length * (p.gate / 100.0), t, sink);
+        }
+        lastBoundary = (double) k * stepLength;
+    }
+    if ((double) k * stepLength < limit - 1e-7)                         // its place on the grid is in this block, it is not
+    {
+        waiting = k;
+        waitingRate = p.rate;
     }
     commandsUpTo (limit, 0.0);
     flush (limit, true, t, sink);                                       // notes that end inside this block
@@ -190,6 +302,9 @@ Status Engine::status() const
     s.phrase = walker.phrase();
     s.phraseIndex = walker.phraseIndex();
     s.reused = walker.phraseReused();
+    s.held = holding;
+    s.back = walker.phraseBack();
+    s.pickedKey = pickedKey;
     return s;
 }
 }
