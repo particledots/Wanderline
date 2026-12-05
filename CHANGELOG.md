@@ -1,7 +1,9 @@
 # Changelog
 
-## 0.2.0 — milestone 2 (built 2026-12-05; Logic test to come)
+## 0.2.0 — milestone 2 (built and tested in Logic 2026-12-05)
 
+- Logic test result (Bryn, Intel Mac with macOS 12.7.8 and Logic 10.7.8): all seven test steps "works as described".
+  CI run 47580828773, all jobs passed.
 - Notes In: Reseeds Walk (as before), Sets Root, Passes Through, Key Picks Melody.
 - Hold: repeats the current phrase; it survives Stop and Play and is saved with the project.
 - Motif Memory (1 to 8 phrases), Accent and Swing (not at 1/8T).

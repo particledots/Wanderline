@@ -4,8 +4,17 @@ An AU MIDI effect for Logic Pro (plus a VST3): a self-playing melody that random
 at phrase ends and brings back its own motifs. It is Bryn's Logic Scripter script **Markov Melodic Generator v2** made into a
 plugin, by particledots.
 
-Status: **version 0.2.0 (milestone 2 of 2, the five extras) is built and waiting for its Logic test.** Milestone 1 (0.1.0)
-was tested in Logic on 2026-12-05 on both Macs.
+Status: **finished. Version 0.2.0 (milestone 2 of 2, the five extras) was tested in Logic on 2026-12-05.** Milestone 1 (0.1.0)
+was tested the same day on both Macs.
+
+0.2.0 test result (Bryn, Intel Mac with macOS 12.7.8 and Logic 10.7.8; "works as described"): the answer to all seven test
+steps: loads and plays with the five extras working; Hold repeats the same phrase through Stop, Play, save and reopen, and
+lets go when switched off; Memory 8 brings back older phrases; Accent and Swing are heard and Swing dims at 1/8T; Sets Root
+moves the melody and the Root menu; Passes Through sounds the keys with nothing left ringing; Key Picks Melody gives each
+key its own melody, from the beginning. CI (run 47580828773): script comparison 237,454 notes, none different (also on Apple
+Silicon); defaults against the frozen 0.1.0 engine 105,613 notes on and off, none different; engine tests 1,798,881 checks;
+plugin-layer check 422,725 checks; auval succeeded (aumi Wndl Pdot); pluginval level 5 passed (AU and VST3). Not tested in
+Logic: 0.2.0 on the Apple Silicon Mac.
 
 0.1.0 test result (Bryn, M4 Mac mini with macOS Tahoe and Logic 11.2.2, and Intel Mac with macOS 12.7.8 and Logic 10.7.8;
 "worked the same on both from what i could tell"): all seven test steps worked: loads and the panel looks right; notes start
