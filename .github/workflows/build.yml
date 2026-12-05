@@ -1,0 +1,156 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  engine-test:
+    name: Engine test and script comparison
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Build the engine
+        run: |
+          cmake -S . -B build -DWANDERLINE_BUILD_PLUGIN=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j4
+      - name: Engine tests
+        run: |
+          set -o pipefail
+          ./build/engine/wanderline_engine_test | tee engine.log
+          grep -E "engine tests:|stuck-note fuzz" engine.log | while read -r l; do echo "::notice title=Engine::$l"; done
+      - name: Script against plugin engine (every note, time, length, velocity)
+        run: |
+          set -o pipefail
+          node tools/parity/compare.js build/engine/wl_replay | tee parity.log || { grep FAIL parity.log | while read -r l; do echo "::error title=Parity::$l"; done; exit 1; }
+          grep -E "^parity" parity.log | while read -r l; do echo "::notice title=Script comparison::$l"; done
+
+  plugin-check:
+    name: Plugin-layer check and panel pictures
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Libraries JUCE needs
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev
+      - name: Build WanderlineCheck
+        run: |
+          cmake -S . -B build -DWANDERLINE_BUILD_PLUGIN=OFF -DWANDERLINE_BUILD_TESTS=OFF -DWANDERLINE_BUILD_CHECK=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target WanderlineCheck -j4
+      - name: Run the checks
+        run: |
+          set -o pipefail
+          C=build/check/WanderlineCheck_artefacts/Release/WanderlineCheck
+          $C | tee check.log || { grep FAIL check.log | head -20 | while read -r l; do echo "::error title=Plugin check::$l"; done; exit 1; }
+          grep -E "plugin checks:|control list|project saved|plugin = engine|stuck-note|title|panel texts|drawing at" check.log | while read -r l; do echo "::notice title=Plugin check::$l"; done
+      - name: Panel pictures
+        if: always()
+        run: build/check/WanderlineCheck_artefacts/Release/WanderlineCheck --snapshot panel-pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Wanderline-panel-pictures
+          path: panel-pictures
+
+  build-macos:
+    name: macOS build, auval, pluginval, package
+    needs: [engine-test, plugin-check]
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DWANDERLINE_BUILD_TESTS=ON -DWANDERLINE_BUILD_CHECK=ON
+      - name: Build the AU, the VST3, the engine tests and the check
+        run: cmake --build build --config Release -j4 --target Wanderline_AU Wanderline_VST3 wanderline_engine_test wl_replay WanderlineCheck
+      - name: The same tests on the Mac's own processor
+        run: |
+          set -o pipefail
+          ./build/engine/wanderline_engine_test
+          node tools/parity/compare.js build/engine/wl_replay | tee parity.log
+          grep -E "^parity" parity.log | while read -r l; do echo "::notice title=Script comparison on Apple Silicon::$l"; done
+          "$(find build/check -type f -name WanderlineCheck | head -1)" | tee check.log || { grep FAIL check.log | head -20 | while read -r l; do echo "::error title=Plugin check on macOS::$l"; done; exit 1; }
+          grep -E "plugin checks:" check.log | while read -r l; do echo "::notice title=Plugin check on macOS::$l"; done
+      - name: Locate, check and sign the plugins
+        run: |
+          set -e
+          AU=build/plugin/Wanderline_artefacts/Release/AU/Wanderline.component
+          VST3=build/plugin/Wanderline_artefacts/Release/VST3/Wanderline.vst3
+          for p in "$AU" "$VST3"; do
+            B="$p/Contents/MacOS/Wanderline"
+            ARCHS=$(lipo -archs "$B")
+            echo "$ARCHS" | grep -q arm64; echo "$ARCHS" | grep -q x86_64
+            MIN=$(otool -l "$B" | grep -A4 LC_BUILD_VERSION | awk '/minos/{print $2}' | sort -u | tr '\n' ' ')
+            echo "$MIN" | tr ' ' '\n' | grep -v '^$' | while read -r v; do [ "${v%%.*}" -le 11 ] || { echo "::error::$p needs macOS $v"; exit 1; }; done
+            codesign --force --deep --sign - "$p"
+            codesign --verify --deep --strict "$p"
+            echo "::notice title=Binary::$(basename "$p"): $ARCHS, needs macOS $MIN"
+          done
+      - name: Apple's auval (hard gate)
+        run: |
+          set -o pipefail
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R build/plugin/Wanderline_artefacts/Release/AU/Wanderline.component ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 5
+          auval -a | grep -i wndl || true
+          if auval -v aumi Wndl Pdot > auval.log 2>&1 && grep -q "AU VALIDATION SUCCEEDED" auval.log; then
+            echo "::notice title=auval::AU VALIDATION SUCCEEDED (aumi Wndl Pdot)"
+          else
+            tail -40 auval.log
+            grep -iE "fail|error" auval.log | head -10 | while read -r l; do echo "::error title=auval::$l"; done
+            exit 1
+          fi
+      - name: pluginval (hard gate)
+        run: |
+          set -o pipefail
+          curl -L -f -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q pluginval.zip
+          mkdir -p ~/Library/Audio/Plug-Ins/VST3
+          cp -R build/plugin/Wanderline_artefacts/Release/VST3/Wanderline.vst3 ~/Library/Audio/Plug-Ins/VST3/
+          for p in ~/Library/Audio/Plug-Ins/Components/Wanderline.component ~/Library/Audio/Plug-Ins/VST3/Wanderline.vst3; do
+            n=pluginval-$(basename "$p" | sed 's/.*\.//').log
+            if ./pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --timeout-ms 600000 --validate "$p" > $n 2>&1; then
+              echo "::notice title=pluginval::SUCCESS $(basename "$p") at strictness 5"
+            else
+              tail -40 $n
+              grep -E "!!!|FAILED" $n | head -10 | while read -r l; do echo "::error title=pluginval $(basename "$p")::$l"; done
+              exit 1
+            fi
+          done
+      - name: Package the download
+        run: |
+          set -e
+          D=Wanderline-macOS
+          mkdir -p "$D"
+          cp -R build/plugin/Wanderline_artefacts/Release/AU/Wanderline.component "$D/"
+          cp -R build/plugin/Wanderline_artefacts/Release/VST3/Wanderline.vst3 "$D/"
+          cp tools/install/Install-Unofficial-Plugin.command tools/install/INSTALL.txt "$D/"
+          cp auval.log pluginval-*.log "$D/"
+          [ -x "$D/Install-Unofficial-Plugin.command" ] || { echo "::error::PACKAGE: the installer is not executable"; exit 1; }
+          ditto -c -k --keepParent "$D" "$D.zip"
+          unzip -Z "$D.zip" | grep -E "Install-Unofficial|INSTALL.txt|auval.log|pluginval.*log|Contents/MacOS/Wanderline$" | while IFS= read -r line; do echo "::notice title=Package::$line"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Wanderline-macOS
+          path: Wanderline-macOS.zip
+          if-no-files-found: error
+      # A second way to get the package: a private DRAFT release (only people with access to the repo can see it).
+      # A failure here never fails the build.
+      - name: Private draft release with the package
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[] | select(.draft and (.name | startswith("Wanderline test build"))) | .id'); do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+          done
+          gh release create "test-build-${GITHUB_RUN_NUMBER}" Wanderline-macOS.zip --draft --target "$GITHUB_SHA" \
+            --title "Wanderline test build ${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7})" \
+            --notes "Same package as the Wanderline-macOS artifact of this run. Draft: not public."
+          echo "::notice title=Draft release::created test-build-${GITHUB_RUN_NUMBER}"

@@ -1,0 +1,15 @@
+Wanderline: how to install (Logic Pro, macOS 11 or newer, Apple Silicon or Intel)
+
+1. Unzip until you see the folder "Wanderline-macOS". Leave it in your Downloads folder.
+2. Open the Terminal app, paste this line, and press Return (it clears the "downloaded from the internet" block):
+       xattr -dr com.apple.quarantine ~/Downloads/Wanderline-macOS
+3. In the folder, double-click "Install-Unofficial-Plugin.command".
+   Type your Mac password when it asks (nothing shows while you type), then press Return.
+4. Quit and reopen Logic. If Wanderline is missing:
+   Logic Pro > Settings > Plug-In Manager > Reset & Rescan Selection.
+5. Wanderline is a MIDI effect: on a Software Instrument track, click an empty "MIDI FX" slot (above the instrument),
+   then Audio Units > particledots > Wanderline. Press Play.
+
+The installer installs the Audio Unit only (Logic uses nothing else). "Wanderline.vst3" is for other programs:
+copy it to  ~/Library/Audio/Plug-Ins/VST3/
+The .log files are the results of the automatic validation of this build.
